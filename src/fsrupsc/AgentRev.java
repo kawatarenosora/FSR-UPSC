@@ -34,6 +34,7 @@ public final class AgentRev {
 
     /** Game revisions accepted by the runtime gate (primary first). */
     public static final List<String> SUPPORTED = Arrays.asList(
+            "71e8410c42",   // B42.22+ security build (eMudhra cert / JRE integrity / license text) - newly whited-out target, needs hook re-verify on first boot
             "e013dbb529",   // B42.22 (primary: compiled against this game jar)
             "4a0e9546ec"    // B42.21 (verified: hook targets + field shapes)
     );
