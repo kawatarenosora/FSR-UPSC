@@ -99,6 +99,55 @@ public final class FgPresent {
     private static long prevRealSwapNanos;
     private static long lastNanos;
 
+    /**
+     * Timing probe (marker fsr-upsc-fgperf): per-phase nanosecond totals and
+     * the number of inserts they cover, logged as averages every 300 inserts.
+     * All reads/writes are on the render thread (the swap advice).
+     */
+    private static final boolean PERF = FsrHooks.wantFgPerf();
+    private static long perfPrep;
+    private static long perfCopy;
+    private static long perfDraw;
+    private static long perfSwap;
+    private static long perfRestore;
+    private static long perfState;
+    private static long perfSleep;
+    private static int perfFrames;
+    private static boolean perfAnnounced;
+
+    /**
+     * Uniform-location cache (marker fsr-upsc-fgcache, default off): program
+     * is created once in ensureAssets, so locations are constant for the
+     * session. Off by default so the legacy lookup path can be measured for
+     * A/B; GL state queries remain per-frame either way.
+     */
+    private static final boolean CACHE_UNIFORMS = FsrHooks.wantFgCache();
+    private static int uA;
+    private static int uB;
+    private static int uMV;
+    private static int uMode;
+    private static int uFlags;
+    private static int uHalf;
+    private static int uHalfScale;
+    private static boolean uniformsCached;
+
+    /** Cached or legacy uniform lookup (see CACHE_UNIFORMS). */
+    private static int uni(String name) {
+        if (CACHE_UNIFORMS) {
+            return switch (name) {
+                case "uA" -> uA;
+                case "uB" -> uB;
+                case "uMV" -> uMV;
+                case "uMode" -> uMode;
+                case "uFlags" -> uFlags;
+                case "uHalf" -> uHalf;
+                case "uHalfScale" -> uHalfScale;
+                default -> Gl.uniform(prog, name);
+            };
+        }
+        return Gl.uniform(prog, name);
+    }
+
     // -- GL assets (render thread only; lazy at the first insert) ----------
     private static boolean ready;
     private static int prog;
@@ -426,6 +475,7 @@ public final class FgPresent {
     // -- the inserted present sequence -------------------------------------
 
     private static void insertPresent(int mode) {
+        long tPrep = PERF ? System.nanoTime() : 0L;
         // The game (zink in particular) raises GL errors of its own between
         // frames -- a steady 0x500 steam. Without this drain a game error
         // sitting in the queue at swap entry is popped by the strike check
@@ -465,6 +515,7 @@ public final class FgPresent {
             insertionSkips++;
             return;
         }
+        if (PERF) perfPrep += System.nanoTime() - tPrep;
 
         // Pre-insert wait (pacing): each insert gets its own exposure
         // window and the real-present spacing is (mult+1) * exposure, so
@@ -474,7 +525,11 @@ public final class FgPresent {
         if (pace > 0 && prevRealSwapNanos != 0) {
             long rest = prevRealSwapNanos + fgMult * pace
                 - System.nanoTime();
-            if (rest > 0) paceSleep(rest);
+            if (rest > 0) {
+                long t = PERF ? System.nanoTime() : 0L;
+                paceSleep(rest);
+                if (PERF) perfSleep += System.nanoTime() - t;
+            }
         }
 
         // Mode-3 validity: the camera delta describes prev->current only
@@ -519,6 +574,7 @@ public final class FgPresent {
         }
 
         // Save everything the copy/draw touches.
+        long tState = PERF ? System.nanoTime() : 0L;
         int prevFbo = Gl.boundFbo();
         int prevProg = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -527,18 +583,21 @@ public final class FgPresent {
         boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
         boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        if (PERF) perfState += System.nanoTime() - tState;
 
         int cur = curSlot == 1 ? tex1 : tex2;
         int prv = curSlot == 1 ? tex2 : tex1;
 
         try {
             // 1. Copy the pending frame into tex[cur].
+            long tCopy = PERF ? System.nanoTime() : 0L;
             Gl.bindFbo(0);
             GL11.glReadBuffer(GL11.GL_BACK);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, cur);
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0,
                     0, 0, copyW, copyH);
+            if (PERF) perfCopy += System.nanoTime() - tCopy;
 
             // 2-3. Inserts + inner swaps: fgMult interpolated (or duplicate)
             // frames per real frame. Positions t_i = i/(mult+1) across the
@@ -546,6 +605,7 @@ public final class FgPresent {
             // stock midpoint at mult 1). Each insert gets one exposure
             // window (pace) before the next flip.
             for (int i = 1; i <= fgMult; i++) {
+                long tDraw = PERF ? System.nanoTime() : 0L;
                 if (interp) {
                     float tScale = fgMult == 1 ? 1.0f
                         : 2.0f * i / (fgMult + 1);
@@ -557,16 +617,25 @@ public final class FgPresent {
                 } else {
                     drawStyled(1); // duplicate replay of the current copy
                 }
+                if (PERF) perfDraw += System.nanoTime() - tDraw;
+                long tSwap = PERF ? System.nanoTime() : 0L;
                 innerSwap();
+                if (PERF) perfSwap += System.nanoTime() - tSwap;
                 // Exposure window: with VSync off the display needs CPU-side
                 // time to scan the inserted frame before the next flip is
                 // committed. Pure sleep (flip stays, nothing is drawn) --
                 // GL state stays idle for the duration.
-                if (pace > 0) paceSleep(pace);
+                if (pace > 0) {
+                    long t = PERF ? System.nanoTime() : 0L;
+                    paceSleep(pace);
+                    if (PERF) perfSleep += System.nanoTime() - t;
+                }
             }
 
             // 4. Restore the real frame in the new back buffer.
+            long tRestore = PERF ? System.nanoTime() : 0L;
             drawStyled(1);
+            if (PERF) perfRestore += System.nanoTime() - tRestore;
 
             // Retention: this frame's copy becomes the next frame's prev.
             prevValid = true;
@@ -604,6 +673,22 @@ public final class FgPresent {
                 }
             }
         }
+        if (PERF) {
+            perfFrames++;
+            if (!perfAnnounced) {
+                FsrLog.log("[fg perf] probe on, cache=" + (CACHE_UNIFORMS ? "on" : "off"));
+                perfAnnounced = true;
+            }
+            if (perfFrames % 300 == 0) {
+                double n = perfFrames;
+                FsrLog.log(String.format("[fg perf] n=%d prep=%.3f copy=%.3f draw=%.3f"
+                    + " swap=%.3f restore=%.3f state=%.3f sleep=%.3f ms (avg/insert)",
+                    perfFrames, perfPrep / n / 1e6, perfCopy / n / 1e6,
+                    perfDraw / n / 1e6, perfSwap / n / 1e6,
+                    perfRestore / n / 1e6, perfState / n / 1e6,
+                    perfSleep / n / 1e6));
+            }
+        }
     }
 
     /**
@@ -624,26 +709,26 @@ public final class FgPresent {
         GL20.glUseProgram(prog);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
-        GL20.glUniform1i(Gl.uniform(prog, "uA"), 0);
+        GL20.glUniform1i(uni("uA"), 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, curTex);
-        GL20.glUniform1i(Gl.uniform(prog, "uB"), 1);
+        GL20.glUniform1i(uni("uB"), 1);
         if (perPixel) {
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, Fsr2Compute.fgMvTexture());
-            GL20.glUniform1i(Gl.uniform(prog, "uMV"), 2);
-            GL20.glUniform1i(Gl.uniform(prog, "uMode"), 2);
-            GL20.glUniform1i(Gl.uniform(prog, "uFlags"), mvFlip | uHudFlags());
-            GL20.glUniform2f(Gl.uniform(prog, "uHalfScale"), mvSign * mvScale * tScale,
+            GL20.glUniform1i(uni("uMV"), 2);
+            GL20.glUniform1i(uni("uMode"), 2);
+            GL20.glUniform1i(uni("uFlags"), mvFlip | uHudFlags());
+            GL20.glUniform2f(uni("uHalfScale"), mvSign * mvScale * tScale,
                 mvSign * mvScale * tScale);
         } else {
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-            GL20.glUniform1i(Gl.uniform(prog, "uMV"), 2);
-            GL20.glUniform1i(Gl.uniform(prog, "uMode"), 3);
-            GL20.glUniform1i(Gl.uniform(prog, "uFlags"), uHudFlags());
+            GL20.glUniform1i(uni("uMV"), 2);
+            GL20.glUniform1i(uni("uMode"), 3);
+            GL20.glUniform1i(uni("uFlags"), uHudFlags());
         }
-        GL20.glUniform2f(Gl.uniform(prog, "uHalf"), hx * tScale, hy * tScale);
+        GL20.glUniform2f(uni("uHalf"), hx * tScale, hy * tScale);
         GL30.glBindVertexArray(vao);
         GL11.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
@@ -660,11 +745,11 @@ public final class FgPresent {
         GL20.glUseProgram(prog);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, curSlot == 1 ? tex1 : tex2);
-        GL20.glUniform1i(Gl.uniform(prog, "uA"), 0);
+        GL20.glUniform1i(uni("uA"), 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-        GL20.glUniform1i(Gl.uniform(prog, "uB"), 1);
-        GL20.glUniform1i(Gl.uniform(prog, "uMode"), uMode);
+        GL20.glUniform1i(uni("uB"), 1);
+        GL20.glUniform1i(uni("uMode"), uMode);
         GL30.glBindVertexArray(vao);
         GL11.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
@@ -722,6 +807,16 @@ public final class FgPresent {
         if (prog == 0) {
             prog = Gl.compileProgram(VERT_SRC, FRAG_SRC, "fgPresent");
             vao = Gl.createQuadVao();
+        }
+        if (CACHE_UNIFORMS && !uniformsCached && prog != 0) {
+            uA = Gl.uniform(prog, "uA");
+            uB = Gl.uniform(prog, "uB");
+            uMV = Gl.uniform(prog, "uMV");
+            uMode = Gl.uniform(prog, "uMode");
+            uFlags = Gl.uniform(prog, "uFlags");
+            uHalf = Gl.uniform(prog, "uHalf");
+            uHalfScale = Gl.uniform(prog, "uHalfScale");
+            uniformsCached = true;
         }
         if (tex1 == 0) {
             copyW = w;

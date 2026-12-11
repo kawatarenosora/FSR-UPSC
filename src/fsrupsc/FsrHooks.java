@@ -115,6 +115,20 @@ public final class FsrHooks {
     /** S-1 FG spike: org.lwjglx Display#swapBuffers from the FgPresent handler. */
     public static boolean wantPresent() { return HOOK_PRESENT; }
 
+    /**
+     * FG phase timing probe: marker file {@code fsr-upsc-fgperf} enables
+     * per-phase average logging (every 300 inserts) in FgPresent. Log only,
+     * no behavior change.
+     */
+    public static boolean wantFgPerf() { return markerFile("fsr-upsc-fgperf"); }
+
+    /**
+     * FG uniform-location cache: marker file {@code fsr-upsc-fgcache}.
+     * Default off so the same jar can A/B the legacy glGetUniformLocation
+     * path against the cached one; the GL state queries stay per-frame.
+     */
+    public static boolean wantFgCache() { return markerFile("fsr-upsc-fgcache"); }
+
     /** Suppress the rendered vision cone (opt-in; see RenderScale.coneSuppressed). */
     public static boolean wantConeSuppress() {
         try {
