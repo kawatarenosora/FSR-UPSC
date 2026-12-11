@@ -34,7 +34,8 @@ public final class AgentRev {
 
     /** Game revisions accepted by the runtime gate (primary first). */
     public static final List<String> SUPPORTED = Arrays.asList(
-            "b8cff4ac49",   // B42.23.0-RC3 (primary: compiled against this game jar)
+            "07fd1381b1",   // B42.23 RC/latest (primary: compiled against this game jar)
+            "b8cff4ac49",   // B42.23.0-RC3
             "a394c913e1",   // B42.23 pre2
             "1abdfefce2",   // B42.23 pre
             "3d39148846",   // B42.22.2
