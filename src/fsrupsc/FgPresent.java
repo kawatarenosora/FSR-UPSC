@@ -116,10 +116,10 @@ public final class FgPresent {
     private static boolean perfAnnounced;
 
     /**
-     * Uniform-location cache (marker fsr-upsc-fgcache, default off): program
-     * is created once in ensureAssets, so locations are constant for the
-     * session. Off by default so the legacy lookup path can be measured for
-     * A/B; GL state queries remain per-frame either way.
+     * Uniform-location cache (default on; marker fsr-upsc-fgcacheoff disables
+     * it for A/B against the legacy lookup path): program is created once in
+     * ensureAssets, so locations are constant for the session. GL state
+     * queries remain per-frame either way.
      */
     private static final boolean CACHE_UNIFORMS = FsrHooks.wantFgCache();
     private static int uA;

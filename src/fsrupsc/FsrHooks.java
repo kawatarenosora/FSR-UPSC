@@ -123,11 +123,12 @@ public final class FsrHooks {
     public static boolean wantFgPerf() { return markerFile("fsr-upsc-fgperf"); }
 
     /**
-     * FG uniform-location cache: marker file {@code fsr-upsc-fgcache}.
-     * Default off so the same jar can A/B the legacy glGetUniformLocation
-     * path against the cached one; the GL state queries stay per-frame.
+     * FG uniform-location cache (default ON): cache the seven locations once
+     * in ensureAssets instead of a glGetUniformLocation per draw. Marker file
+     * {@code fsr-upsc-fgcacheoff} restores the legacy lookup path for A/B.
+     * GL state queries remain per-frame either way.
      */
-    public static boolean wantFgCache() { return markerFile("fsr-upsc-fgcache"); }
+    public static boolean wantFgCache() { return !markerFile("fsr-upsc-fgcacheoff"); }
 
     /** Suppress the rendered vision cone (opt-in; see RenderScale.coneSuppressed). */
     public static boolean wantConeSuppress() {
